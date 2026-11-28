@@ -1,0 +1,227 @@
+:authors: Darwin D Wu <darwin67@users.noreply.github.com>
+:state: discussion
+:discussion: https://github.com/lekishi/lekishi/pull/84
+:labels: rendering, globe, design
+:date: 2026-11-27
+
+= RFD 3 board pieces: modelled terrain and pieces for the campaign board
+
+== Provenance and scope
+
+link:CAMPAIGN_BOARD.adoc[The campaign board record] (2026-11-12) drew the
+chapter globe as raised hex tiles with towns, units and city banners. Its
+pieces are a few boxes and cones a piece, and its trees, hills and peaks are
+flat shapes painted on the tiles' tops. On 2026-11-26 the owner asked how to
+improve the board's 3D modelling ("I'd like to improve the 3D modeling
+though") and, between 2026-11-26 and 2026-11-27, chose through a series of
+previews:
+
+* Of three directions, the one with more modelled pieces: "Refine B toward
+  Civilization VI", then "what would it look if made it looks towards civ 7?",
+  and "Yup, definitely closer". Firaxis describes Civilization VII's look as
+  https://blog.playstation.com/2024/12/04/civilization-vii-first-look-at-ps5-gameplay-ahead-of-february-11-launch/[readable realism]:
+  pieces that read as small real objects rather than icons.
+* A refined settlement and ship: "Yes, keep these and work on simplified
+  distant versions next".
+* The pieces on the real globe: "Looks okay for now", then "what about the
+  other 3d models like mountains, trees" and "Let's do that for all objects".
+* "Lighten the hex walls in the preview next", "Fix the forest classifier so
+  trees show up where they should", then "Fix forest in the chapter area using
+  land cover in the tile build".
+* "Start planning the app change: RFD note, then small draft PRs".
+
+The previews were built outside the application, in
+https://ampcode.com/threads/T-01a21705-867b-71ea-ac4d-5620d38de235[the
+working thread]: an isolated page that imports the app's own globe, board,
+tile worker and lighting unchanged and patches the board from outside. The
+directions, the chosen pieces at each distance, the walls, the forest samples
+and the measurements below are collected, with screenshots, in
+https://ampcode.com/artifacts/campaign-board-directions-d132d3ac-2696-48a0-8ff7-4c0e4ab644b9[the
+board directions review]. Both open to those who can open that thread. They
+are evidence for this record, not shipped code.
+
+This record changes no historical content, publication set, approval or
+contract version, adds no provider, server or runtime request beyond the
+site's own origin, and supersedes nothing in the campaign board record: the
+board's meaning (lit, remembered and dark hexes; towns and units as symbols of
+the story's presence) stays as decided there.
+
+== Decision
+
+* *Pieces are modelled, in an original readable-realism style.* The town is a
+  walled compound: halls with hipped tile roofs round a paved courtyard, a
+  gate, a flag and a landing. The ship has a rounded hull, a cabin, two masts
+  with mat sails and rigging. The party is three hooded travellers with a
+  spear, a pack and a banner in the player's tint. None is a Civilization
+  asset, a reconstruction of a named settlement, or a claim about a period's
+  ship design; the pieces remain symbols, and the legend keeps saying so.
+* *Terrain is modelled where it is painted today, on the same hexes in the
+  same order.* Mountains are clusters of faceted rock peaks, snow on the
+  taller ones; hills are a low rolling heightfield rising out of the tile in
+  its own colour, with a few rocks; forest mixes layered conifers and round
+  broadleaf trees. Each hex gets the piece today's shader paints on it: trees
+  on a forest-class hex, whatever its relief; otherwise hills on a
+  hills-relief hex that is not snow; otherwise peaks on a mountain-relief hex
+  or a snow-class hex. The pieces replace the painted shapes only. Ornament
+  is chosen from the class; a hex's relief, and the raised top it sets
+  (`boardTop`: 10, 22 or 40 km above the base), do not change, so a
+  forest-class hex with mountain relief still stands at the mountains'
+  height and carries trees.
+* *Every piece has a simplified version for distance, chosen by its size on
+  screen.* These thresholds are new and come from the preview; they are not
+  today's behaviour. The preview converts a target CSS-pixel size (a hex's
+  flat-to-flat width, or a story piece's bounding-sphere diameter) to distance
+  thresholds using the viewport height and camera field of view. Three.js
+  `LOD` compares the camera-to-group distance with those thresholds; this
+  estimates size at the group origin, rather than measuring each hex's
+  projected bounds, and does not depend on the device pixel ratio. Terrain
+  draws in full while a hex is at least 110 CSS px across, simplified down to
+  12 px, and not at all below that; the town, ship and party switch at 220 px and
+  never disappear. A coarser version takes over when the size falls below its
+  threshold, and the finer one returns only once the camera is 20% nearer
+  than the switch distance, a size 25% above the threshold (three.js `LOD`
+  hysteresis 0.2), so small camera moves do not flicker
+  between versions; one version draws at a time. Today the painted shapes
+  fade instead, by a derivative measure in the fragment shader: fully shown
+  while a hex's inner radius covers 20 drawing-buffer pixels, gone below 10
+  (`smoothstep(10.0, 20.0, HEX_INNER / fwidth(d.y))`). In the preview the town
+  fell from 13,640 to 1,484 triangles and the ship from 2,960 to 332. Terrain
+  pieces are instanced: one draw a kind and version, however many hexes carry
+  them.
+* *Hex walls are warm stone, not near-black soil.* A turf lip under the top,
+  sandstone below with a slight darkening toward the foot, a little fill on
+  walls facing away from the sun, and dark-earth seams between tiles. Today's
+  walls have the turf lip and a soil gradient; the faint strata the preview
+  added are an open question below.
+* *Forest is found where forest is.* Today's rule calls a hex forest only
+  when its green is dark (lightness below 0.45). Outside the chapters' area
+  the tile build paints vegetated land toward one grass colour, so measured
+  forest sits at lightness 0.55–0.57: none of the preview's samples of the
+  Amazon, Congo, Borneo, Siberia, Canada and Scandinavia qualified.
+** The new rules decide only a hex's terrain class, never its relief, and
+   only on hexes today's rule calls grassland, plains or forest, with flat or
+   hills relief. Every other hex keeps today's class: water, desert, tundra
+   and snow, and every mountain-relief hex, so the new rules add no forest on
+   mountains (a mountain-relief hex today's rule already calls forest keeps
+   its trees, as today).
+** Inside the chapters' land-cover extent (105–141° E, 21–42° N), the tile
+   build writes one raster beside the tiles, about 0.05° a pixel and 228 KB,
+   from ESA WorldCover 2021 as the imagery already reads it. Each pixel
+   carries two shares: known land, the share of the pixel WorldCover
+   classifies as anything but permanent water (open sea and squares ESA does
+   not publish count as unknown); and tree cover, classes 10 and 95, as a
+   share of that known land. A hex averages the pixels inside its inscribed
+   circle, its tree cover weighted by each pixel's known land. Where the hex
+   is at least 30% known land, land cover decides and colour is not read: a
+   hex with at least 50% tree cover is forest, whether today's rule called it
+   grassland, plains or forest; below 50%, a hex today's rule calls forest
+   becomes grassland, and grassland and plains stay as they are.
+** Outside the extent, and where a hex is less than 30% known land (coasts,
+   the extent's edge), colour decides: a hex is forest when its green is at
+   least 1.32 times its red and its lightness below 0.60, or when today's rule
+   already calls it forest; otherwise it keeps today's class.
+** Terrain classes go on describing today's land, never the land in a turn's
+   year (link:CAMPAIGN_BOARD.adoc[the campaign board record], known limits).
+
+== Measurements (2026-11-27, orb, software WebGL)
+
+Measured in the orb's headless Chromium, which renders WebGL in software
+(SwiftShader), at device scale 2, in the preview: the time to render one
+frame and read back one pixel, the median of three alternating runs of nine
+samples after four warm-ups, at one camera with tiles settled. These are
+medians without a spread, not frame rates and not device results; frame times
+on devices remain the owner's to measure.
+
+[cols="3,2,2,2",options="header"]
+|===
+|View |Current board |New, full detail |New, automatic detail
+|Japan coast fixture, 1440×900 |1,336 ms · 10 draws |1,487 ms · 24 draws |1,380 ms · 13 draws
+|Japan coast fixture, 390×844 |280 ms · 9 draws |318 ms · 19 draws |281 ms · 11 draws
+|Alps, 1440×900 |1,868 ms · 9 draws |2,073 ms · 22 draws |2,033 ms · 13 draws
+|Alps, 390×844 |393 ms · 7 draws |471 ms · 8 draws |437 ms · 8 draws
+|===
+
+With automatic detail the medians rose about 3% on the coast at 1440 px,
+0.4% (280 to 281 ms) at 390 px, and about 9% and 11% in the terrain-heavy
+Alps. The Alps rows were measured before the wall and forest changes. The
+land-cover raster's load and per-hex averaging run once when imagery arrives;
+their time was not measured.
+
+Forest, on sampled vegetated hexes; in the chapters' area, flat and hill hexes
+only (the thresholds were chosen on these samples, so the figures are fit,
+not held out):
+
+[cols="3,1,1",options="header"]
+|===
+|Samples |Today's rule |This record's rules
+|Forest worldwide (Amazon, Congo, Borneo, taiga, Canada, Scandinavia, Japan) |0 of 295 |277 of 295
+|Open land worldwide (plains, pampas, steppes, Sahel, Ganges, Serengeti) |0 of 192 |4 of 192 (wrongly forest)
+|North China plain and Loess Plateau |0 of 55 |0 of 55
+|Qinling |0 of 29 |19 of 29
+|===
+
+In boxes around the Yangtze delta and the Huai plain the land-cover rule
+marks 7 of 22 and 5 of 18 hexes forest; they fall on the forested hills south
+of the delta and on the Dabie hills, checked by coordinate, not hex by hex.
+Why ten Qinling hexes stay open is not known.
+
+== Delivery plan
+
+Each step is a small draft pull request, stacked on the one before it (each
+based on the previous step's branch, retargeted to `main` as that one merges)
+and reviewed and merged in this order. Every step is reviewed independently
+before it is opened, verified on its Cloudflare Pages preview at 1440 and
+390 px, and kept within the browser checks' existing time limits: a check
+that gets slower is a cost to remove, not a limit to raise. Every step
+generates the assets at build time, retaining the existing cached open-data
+downloads; runtime requests remain same-origin. Every step keeps the
+artifact under the host's 20,000-file cap, and records the artifact's files
+and bytes before and after.
+
+. *This record.*
+. *Forest from land cover.* `scripts/globe/build-tiles.py` writes the raster
+  into `static/globe/`; the build invariant requires it; the board loads it
+  beside `tileset.json` and applies the rules above. Today's painted trees
+  then appear where forest is, before any modelled piece. The builder's change
+  repaints every tile once. Acceptance: unit tests of the rules on inputs
+  where today's and the new answers differ (light-green forest, open land,
+  thin coast, mountain relief, a forest call land cover undoes); hexes
+  classified before the raster arrives are reclassified and redrawn when it
+  does; a raster that fails to load leaves the colour rule in place without
+  an error; disposal releases it; the raster's bytes are recorded.
+. *Lighter walls.* Shader only; no new draws. Acceptance: lit, remembered
+  (paper) and dark hexes keep their distinction, and the player's tint and
+  the banners stay readable against the new walls.
+. *Modelled terrain.* Mountains, hills and forest as instanced pieces with
+  their simplified versions, replacing the painted shapes. Acceptance: the
+  pieces keep the painted shapes' treatment of lit, remembered and dark
+  hexes; version
+  switches are tested at device pixel ratios 1 and 2 and across the 20%
+  margin; the added draws, triangles and frame time are measured on the
+  populated chapters, and a device frame-time check by the owner precedes
+  merging.
+. *Modelled town, ship and party*, with their simplified versions, replacing
+  today's pieces, keeping what the board already says through them: the
+  player's tint, the paper wash on remembered hexes, the larger town where a
+  story is now, and banners standing above their piece. Acceptance: as for
+  terrain, on a chapter with its full set of towns and units, including the
+  browser checks' time on software WebGL.
+
+== Open questions
+
+* Where the player's tint goes on the town: today the roofs carry it; the
+  modelled town has tile roofs and a flag. The preview tinted the party's
+  banner only. To settle in step 5.
+* How the remembered (paper) wash applies to modelled pieces and terrain; the
+  preview showed lit hexes only. To settle in steps 4 and 5.
+* Whether the walls keep the faint strata the preview added, which read as
+  bands up close. To settle in step 3.
+
+== Known limits
+
+* Hexes stretch toward the poles and meet at a seam at 180°; pieces are
+  narrowed east to west where hexes narrow away from 35° latitude, which does
+  not fix either.
+* The land-cover raster covers the chapters' extent only; a chapter beyond it
+  falls back to the colour rule, as its imagery falls back to Natural Earth.
+* Coastal cities and their units still stand where the board puts them today.

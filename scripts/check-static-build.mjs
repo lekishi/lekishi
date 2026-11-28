@@ -528,6 +528,26 @@ if (requireFile(tilesetFile)) {
       fail(`globe/b/root.bin must hold the two level-0 tiles, holds ${count} at levels ${levels}`)
     }
   }
+
+  // The board decides forest from this raster inside the land cover's extent
+  // (src/lib/atlas/renderer/globe/forest.ts); without it forest falls back to
+  // colour, which misses most of it, so a build that loses it is refused.
+  const forest = tileset.forest
+  const forestFile = path.join(globeDirectory, forest?.file ?? "forest.png")
+
+  if (!forest) {
+    fail("globe/tileset.json does not describe the board's forest raster")
+  } else if (requireFile(forestFile)) {
+    const png = readFileSync(forestFile)
+
+    if (png.toString("latin1", 1, 4) !== "PNG") {
+      fail(`globe/${forest.file} is not a PNG`)
+    } else if (png.readUInt32BE(16) !== forest.width || png.readUInt32BE(20) !== forest.height) {
+      fail(
+        `globe/${forest.file} is ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}, tileset.json says ${forest.width}x${forest.height}`,
+      )
+    }
+  }
 }
 
 // The Terrain Tiles require their attribution block wherever the elevation is used.

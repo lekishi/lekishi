@@ -1,6 +1,7 @@
 import * as THREE from "three"
 import type { SceneBoard } from "../../scene"
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js"
+import { forestClass, hexCover, type LandCover } from "./forest"
 import { BORDERED, GRID } from "./tile-mesh"
 
 /**
@@ -379,7 +380,8 @@ function partyGeometry(): THREE.InstancedBufferGeometry {
  * A terrain class for a mean linear colour, by hue and lightness: blue for
  * water (light near shore, dark in the deep), white for snow, green for grass
  * (dark green for forest), yellow for plains, warm and light for desert, dull
- * ground toward the poles for tundra.
+ * ground toward the poles for tundra. The imagery's forest is lighter than
+ * this rule's, so `forest.ts` decides forest afterwards.
  */
 function biomeOf([lr, lg, lb]: readonly [number, number, number], lat: number): number {
   const [r, g, b] = [lr, lg, lb].map((v) => Math.max(0, v) ** (1 / 2.2))
@@ -440,9 +442,35 @@ export class BoardLayer {
   private last: SceneBoard | null = null
   private lastKey = ""
   private upload: ReturnType<typeof setTimeout> | null = null
+  /** The tile build's land cover, which decides forest where it knows the ground (`forest.ts`). */
+  private landCover: LandCover | null = null
+  /** Whether the land cover is still loading, so the board is not reported ready before it lands. */
+  private landCoverPending = false
+  private disposed = false
 
   get imageryReady(): boolean {
-    return this.painted.size > 0 && this.upload === null
+    return this.painted.size > 0 && this.upload === null && !this.landCoverPending
+  }
+
+  /**
+   * Takes the land cover as it loads. Hexes painted before it arrives were
+   * classed by colour alone, so every painted tile is classed again; a land
+   * cover that does not load (null) leaves the colour rule in place.
+   */
+  setLandCover(loading: Promise<LandCover | null>): void {
+    this.landCoverPending = true
+    void loading.then((cover) => {
+      if (this.disposed) return
+      this.landCoverPending = false
+      this.landCover = cover
+      if (cover !== null && this.painted.size > 0) {
+        // A pending upload classes the dirty tiles itself; otherwise now.
+        this.dirty = [...this.painted.values()]
+        if (this.upload === null)
+          this.classifyPainted(this.worldContext.getImageData(0, 0, WORLD_W, WORLD_H).data)
+      }
+      this.onChange()
+    })
   }
 
   constructor(private readonly onChange: () => void = () => {}) {
@@ -664,12 +692,15 @@ export class BoardLayer {
       top = Math.max(top, h)
     }
     if (a < 3.5) return [0, 0]
-    const biome = biomeOf([r / 7, g / 7, b / 7], c.lat)
+    const colour = [r / 7, g / 7, b / 7] as const
+    const biome = biomeOf(colour, c.lat)
     if (biome <= 1) return [biome, 0]
     // The elevation is read from coarse tiles, which average a range's peaks
     // down, so the thresholds sit low: the Alps' hexes average about 1,500 m.
     mean /= 7
-    return [biome, mean > 1300 || top > 2100 ? 2 : mean > 450 || top > 900 ? 1 : 0]
+    const rough = mean > 1300 || top > 2100 ? 2 : mean > 450 || top > 900 ? 1 : 0
+    const cover = this.landCover && hexCover(this.landCover, c.lon, c.lat, inner, HEX_K)
+    return [forestClass(biome, rough, colour, cover), rough]
   }
 
   /** Classifies every hex whose centre lies in (or a hex beside) a painted tile. */
@@ -779,6 +810,8 @@ export class BoardLayer {
   }
 
   dispose(): void {
+    this.disposed = true
+    this.landCover = null
     if (this.upload !== null) clearTimeout(this.upload)
     this.texture.dispose()
     this.classTexture.dispose()

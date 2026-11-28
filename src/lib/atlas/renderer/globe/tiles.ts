@@ -44,6 +44,15 @@ export type Tileset = {
   }[])[]
   readonly attribution: string
   readonly attributionFile: string
+  /** The board's forest raster over the land cover's extent (`forest.ts`); absent from older tilesets. */
+  readonly forest?: {
+    readonly file: string
+    readonly west: number
+    readonly north: number
+    readonly degrees: number
+    readonly width: number
+    readonly height: number
+  }
 }
 
 type TileState = "new" | "queued" | "loading" | "ready" | "failed" | "evicted"

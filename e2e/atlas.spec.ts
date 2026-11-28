@@ -431,6 +431,7 @@ test("draws the globe from the artifact's own tiles, fonts and data, and nothing
   for (const entry of [
     "globe/tileset.json",
     "globe/b/root.bin",
+    "globe/forest.png",
     "globe/ATTRIBUTION.txt",
     "search-index.json",
   ]) {

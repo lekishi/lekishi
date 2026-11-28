@@ -3,6 +3,7 @@ import { GlobeControls, WGS84_ELLIPSOID } from "3d-tiles-renderer/three"
 import type { GeoPoint } from "../../domain"
 import type { SceneBoard } from "../../scene"
 import type { BoardLayer } from "./board"
+import type { LandCover } from "./forest"
 import { principalOffset, ViewThrottle, type Insets } from "./framing"
 import {
   MEAN_RADIUS_M,
@@ -239,6 +240,9 @@ class ThreeGlobeView implements GlobeView {
       const tileset = (await response.json()) as Tileset
 
       if (this.disposed) return
+      if (this.board !== null && tileset.forest) {
+        this.board.setLandCover(this.loadLandCover(base, tileset.forest))
+      }
       // GPU memory for tiles: phones and tablets get half; a tile they evict
       // and need again comes from the HTTP cache.
       const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false
@@ -257,6 +261,40 @@ class ThreeGlobeView implements GlobeView {
       this.dirty = true
     } catch (error) {
       if (!this.disposed) console.error("globe: the tileset did not load", error)
+    }
+  }
+
+  /**
+   * The tile build's forest raster, decoded to pixels. The board falls back
+   * to its colour rule without it, so a failure is a warning, not an error.
+   */
+  private async loadLandCover(
+    base: string,
+    forest: NonNullable<Tileset["forest"]>,
+  ): Promise<LandCover | null> {
+    try {
+      const response = await fetch(new URL(forest.file, base), { signal: this.abort.signal })
+      if (!response.ok) throw new Error(`${response.status} loading the forest raster`)
+      const bitmap = await createImageBitmap(await response.blob(), {
+        colorSpaceConversion: "none",
+        premultiplyAlpha: "none",
+      })
+      if (bitmap.width !== forest.width || bitmap.height !== forest.height) {
+        bitmap.close()
+        throw new Error("the forest raster does not match its description")
+      }
+      const canvas = document.createElement("canvas")
+      canvas.width = forest.width
+      canvas.height = forest.height
+      const context = canvas.getContext("2d", { willReadFrequently: true })
+      if (context === null) throw new Error("no 2D canvas to read the forest raster")
+      context.drawImage(bitmap, 0, 0)
+      bitmap.close()
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+      return { ...forest, pixels }
+    } catch (error) {
+      if (!this.disposed) console.warn("globe: the forest raster did not load", error)
+      return null
     }
   }
 

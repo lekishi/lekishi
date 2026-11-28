@@ -9,6 +9,7 @@ packs them so a deploy stays far under the host's file limit:
   static/globe/b/root.bin          the two level-0 tiles
   static/globe/b/{z}/{x}/{y}.bin   the children (level z+1) of tile z/x/y
   static/globe/ATTRIBUTION.txt     the elevation sources' required attribution
+  static/globe/forest.png          tree cover over the land cover's extent, for the board's forest
 
 A bundle holds the four children of one tile because the globe refines a tile
 into all four of its children at once and draws none of them until all four
@@ -700,6 +701,36 @@ def write(rel, data):
 def paint(job):
     return height_png(*job), imagery_jpeg(*job)
 
+# The board's forest (rfd/0003/BOARD_PIECES.adoc): the imagery paints forest too
+# light green for the board's colour rule to find, so inside the land cover's
+# extent the board reads the land cover itself, from one small raster.
+FOREST_FILE, FOREST_DEG = "forest.png", 0.05
+FOREST_TREES = [i for i, (codes, _) in enumerate(COVER_GROUPS) if set(codes) & {10, 95}]
+
+def forest_share(cover):
+    """Writes the forest raster over COVER_EXTENT, 0.05 degrees a pixel, row 0
+    north, and returns its description for tileset.json. Red is tree cover
+    (WorldCover 10 and 95) as a share of known land; green is known land as a
+    share of the pixel: every class but permanent water, so open sea and the
+    squares ESA does not publish count as unknown. The board weights the tree
+    share by known land when it averages a hex."""
+    w, s, e, n = COVER_EXTENT
+    square = int(round(3 / FOREST_DEG))
+    width, height = int(round((e - w) / FOREST_DEG)), int(round((n - s) / FOREST_DEG))
+    tree, land = np.zeros((height, width), np.float32), np.zeros((height, width), np.float32)
+    for lat in range(n, s, -3):
+        for lon in range(w, e, 3):
+            f = cover.fractions(lon, lat - 3, lon + 3, lat, square)
+            known = np.delete(f, COVER_WATER, -1).sum(-1)
+            y, x = int(round((n - lat) / FOREST_DEG)), int(round((lon - w) / FOREST_DEG))
+            tree[y:y + square, x:x + square] = f[..., FOREST_TREES].sum(-1) / np.maximum(known, 1e-6)
+            land[y:y + square, x:x + square] = known
+    rgb = np.stack([tree, land, np.zeros_like(tree)], -1)
+    out = io.BytesIO()
+    Image.fromarray(np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)).save(out, "PNG", optimize=True)
+    write(FOREST_FILE, out.getvalue())
+    return {"file": FOREST_FILE, "west": w, "north": n, "degrees": FOREST_DEG, "width": width, "height": height}
+
 def main():
     t0 = time.time()
     print("globe tiles: fetching elevation sources", flush=True)
@@ -733,11 +764,12 @@ def main():
         data = bundle(tiles); total += len(data)
         write("b/root.bin" if key == "root" else f"b/{key[0]}/{key[1]}/{key[2]}.bin", data)
     write("ATTRIBUTION.txt", ATTRIBUTION.encode("utf-8"))
+    forest = forest_share(COVERS[0])
     tileset = {"format": "lekishi-globe-bundles", "version": VERSION, "scheme": "tms", "projection": "EPSG:4326",
                "terrainGrid": GRID, "borderedGrid": GRID + 2, "imagerySize": IMG, "maxLevel": max(LEVELS),
                "available": availability(), "levelRects": {str(z): LEVELS[z] for z in LEVELS},
                "tiles": len(built), "bundles": len(groups), "bytes": total,
-               "attribution": SHORT_ATTRIBUTION, "attributionFile": "ATTRIBUTION.txt"}
+               "attribution": SHORT_ATTRIBUTION, "attributionFile": "ATTRIBUTION.txt", "forest": forest}
     with open(os.path.join(OUT, "tileset.json"), "w") as f: json.dump(tileset, f, indent=1)
     print(f"globe tiles: {len(built)} tiles in {len(groups)} bundles, {total / 1048576:.1f} MB, in {time.time() - t0:.0f}s", flush=True)
 

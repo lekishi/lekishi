@@ -521,6 +521,11 @@ export class BoardLayer {
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <common>", `#include <common>\n${PRISM_FRAGMENT}`)
         .replace("#include <map_fragment>", "boardPrismShade(diffuseColor);")
+        // A little fill, so a wall facing away from the sun keeps its stone.
+        .replace(
+          "#include <emissivemap_fragment>",
+          "#include <emissivemap_fragment>\nif (vWall > 0.5) totalEmissiveRadiance += diffuseColor.rgb * 0.22;",
+        )
     }
     this.prisms = new THREE.Mesh(this.geometry, this.material)
     this.prisms.name = "board-prisms"
@@ -968,7 +973,7 @@ void boardFlatten(inout vec3 p) {
 `
 
 // The tiles' fragment stage: water in its class's colour, land under the
-// prisms dark (it shows only in the seams between them, as the board's grid),
+// prisms dark earth (it shows only in the seams between them, as the board's grid),
 // unexplored ground darker still.
 const TILE_FRAGMENT = /* glsl */ `
 varying vec2 vBoardPoint;
@@ -986,7 +991,7 @@ void boardShade(inout vec4 diffuse) {
   int biome = int(cls.x + 0.5);
   vec3 col = biome <= 1
     ? biomeColour(biome) * (0.94 + 0.12 * hash12(c * 7.0))
-    : vec3(0.02, 0.016, 0.012);
+    : vec3(0.075, 0.055, 0.035);
   if (cell.r < 0.25) col = mix(col, vec3(0.05, 0.07, 0.09), 0.84);
   else if (cell.r < 0.75 && biome <= 1) col = boardPaper(col);
 
@@ -1026,7 +1031,7 @@ vec3 boardPrism() {
 `
 
 // The prisms' fragment stage: the top in its class's colour with its pieces
-// (trees on forest, peaks on rough ground), the walls in earth, darker toward
+// (trees on forest, peaks on rough ground), the walls in stone, darker toward
 // the foot; a remembered hex is paper, and a player's edge runs along its lit
 // hexes' rims.
 const PRISM_FRAGMENT = /* glsl */ `
@@ -1056,9 +1061,12 @@ void boardPrismShade(inout vec4 diffuse) {
   vec3 col = biomeColour(biome) * (0.92 + 0.16 * hash12(c * 7.0));
 
   if (vWall > 0.5) {
-    // Earth under the turf: a band of the top's colour, then soil.
-    vec3 soil = vec3(0.16, 0.10, 0.055);
-    col = mix(soil * mix(0.45, 1.0, vTop), col * 0.8, smoothstep(0.86, 0.9, vTop));
+    // Warm stone under a turf lip of the top's colour, with faint strata and
+    // a little darkening toward the foot (rfd/0003/BOARD_PIECES.adoc). Near-
+    // black soil made the board's relief read as holes between the tiles.
+    vec3 stone = pow(vec3(0.70, 0.56, 0.40), vec3(2.2));
+    float strata = 0.93 + 0.07 * step(0.5, fract(vTop * 9.0 + hash12(c) * 0.5));
+    col = mix(stone * strata * mix(0.72, 1.0, vTop), col * 0.85, smoothstep(0.8, 0.86, vTop));
   } else {
     float show = smoothstep(10.0, 20.0, cellPx);
     vec2 lp = d / HEX_INNER;
